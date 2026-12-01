@@ -31,7 +31,7 @@ const Booking = model('Booking', (() => {
     byId: String,
     searchText: String,
   });
-  s.index({ code: 1 }, { unique: true });
+  s.index({ shopId: 1, code: 1 }, { unique: true });
   s.index({ status: 1, from: 1 });
   s.index({ roomId: 1, status: 1 });
   s.index({ typeId: 1, status: 1 });

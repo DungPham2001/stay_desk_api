@@ -17,7 +17,7 @@ const DUMMY_HASH = bcrypt.hashSync('dummy-password-0', 10);
 
 function publicAccount(a) {
   return {
-    id: a._id, email: a.email, name: a.name, phone: a.phone || '', language: a.language,
+    id: a._id, email: a.email, name: a.name, phone: a.phone || '', language: a.language, shopId: a.shopId, isOwner: a._id === a.shopId,
     status: a.status, mustChangePassword: a.mustChangePassword, createdAt: a.createdAt, updatedAt: a.updatedAt,
   };
 }

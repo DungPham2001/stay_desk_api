@@ -20,7 +20,7 @@ const Expense = model('Expense', (() => {
 
 const SalesTarget = model('SalesTarget', (() => {
   const s = makeSchema({ month: { type: String, required: true }, targetRevenue: { type: Number, required: true } });
-  s.index({ month: 1 }, { unique: true });
+  s.index({ shopId: 1, month: 1 }, { unique: true });
   return s;
 })(), 'salestargets');
 

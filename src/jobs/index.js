@@ -11,6 +11,19 @@ const { Booking, Room, Stay, Customer, Lock, AdminAction } = require('../models'
 const settings = require('../services/settings');
 const { local } = require('../utils/time');
 const logger = require('../utils/logger');
+const tenant = require('../services/tenant');
+const { allShopIds } = require('../services/shops');
+
+/** Chạy fn cho cơ sở hiện tại, hoặc lần lượt từng cơ sở khi ở ngữ cảnh hệ thống */
+async function eachShop(fn) {
+  const cur = tenant.current();
+  if (cur) return [await fn(cur)];
+  const out = [];
+  for (const id of await allShopIds()) {
+    try { out.push(await tenant.run(id, () => fn(id))); } catch (e) { logger.error(`job shop ${id}`, e?.message); }
+  }
+  return out;
+}
 
 async function once(name, ttlMs, fn) {
   try {
@@ -24,21 +37,28 @@ async function once(name, ttlMs, fn) {
 
 async function expireBookings() {
   const now = new Date();
-  const rows = await Booking.find({ status: 'pending', holdUntil: { $lt: now } }).select('_id code').lean();
+  const rows = await Booking.find({ status: 'pending', holdUntil: { $lt: now } }).select('_id code shopId').lean();
   if (!rows.length) return 0;
   await Booking.updateMany({ _id: { $in: rows.map((r) => r._id) }, status: 'pending' }, { status: 'expired' });
-  await AdminAction.insertMany(rows.map((r) => ({ action: 'booking', targetType: 'booking', targetId: r._id, note: `${r.code} expired (auto)`, by: 'system', at: now })));
+  await AdminAction.insertMany(rows.map((r) => ({ action: 'booking', targetType: 'booking', targetId: r._id, note: `${r.code} expired (auto)`, by: 'system', at: now, shopId: r.shopId })));
   return rows.length;
 }
 
 async function autoResumeSale() {
-  const rules = await settings.getRules();
-  const today = local(new Date(), rules.timezone).toISODate();
-  await Room.updateMany({ saleStatus: 'off', offUntil: { $ne: null, $lt: today } }, { saleStatus: 'on', offReason: null, offUntil: null });
+  await eachShop(async () => {
+    const rules = await settings.getRules();
+    const today = local(new Date(), rules.timezone).toISODate();
+    await Room.updateMany({ saleStatus: 'off', offUntil: { $ne: null, $lt: today } }, { saleStatus: 'on', offReason: null, offUntil: null });
+  });
 }
 
 /** Ẩn danh (115): giữ số tiền & thống kê, xóa tên/SĐT/biển số */
 async function anonymize() {
+  const res = await eachShop(anonymizeShop);
+  return res.reduce((a, x) => ({ stays: a.stays + x.stays, bookings: a.bookings + x.bookings, customers: a.customers + x.customers }), { stays: 0, bookings: 0, customers: 0 });
+}
+
+async function anonymizeShop() {
   const rules = await settings.getRules();
   if (!rules.retainDays) return { stays: 0, bookings: 0, customers: 0 };
   const cutoff = new Date(Date.now() - rules.retainDays * 86400000);
@@ -70,11 +90,12 @@ async function anonymize() {
 async function run() {
   const t0 = Date.now();
   const out = {};
-  await once('run', 5 * 60000, async () => {
+  await once('run', 5 * 60000, () => tenant.unscoped(async () => {
+    out.shops = (await allShopIds()).length;
     out.expiredBookings = await expireBookings();
     await autoResumeSale();
     out.anonymized = await anonymize();
-  });
+  }));
   return { ok: true, ...out, ms: Date.now() - t0 };
 }
 
@@ -82,20 +103,21 @@ async function run() {
  * Chạy "lười" trong request (serverless không có setInterval; Vercel Hobby chỉ cron 1 lần/ngày):
  * tối đa 1 lần / phút / instance, không chặn request nếu lỗi.
  */
-let lastTick = 0;
+const lastTick = new Map();
 function lazyTick(_req, _res, next) {
-  if (Date.now() - lastTick < 60000) return next();
-  lastTick = Date.now();
-  return once('minute', 50000, async () => { await expireBookings(); await autoResumeSale(); }).then(() => next(), () => next());
+  const shop = tenant.current();
+  if (!shop || Date.now() - (lastTick.get(shop) || 0) < 60000) return next();
+  lastTick.set(shop, Date.now());
+  return once(`minute:${shop}`, 50000, async () => { await expireBookings(); await autoResumeSale(); }).then(() => next(), () => next());
 }
 
 /** Máy chủ thường (npm start): chạy theo lịch */
 function start() {
   const timers = [
-    setInterval(() => once('minute', 50000, async () => { await expireBookings(); await autoResumeSale(); }), 60000),
-    setInterval(() => once('hourly', 55 * 60000, anonymize), 3600000),
+    setInterval(() => once('minute', 50000, () => tenant.unscoped(async () => { await expireBookings(); await autoResumeSale(); })), 60000),
+    setInterval(() => once('hourly', 55 * 60000, () => tenant.unscoped(anonymize)), 3600000),
   ];
-  setTimeout(() => once('boot', 30000, async () => { await expireBookings(); await autoResumeSale(); await anonymize(); }), 3000);
+  setTimeout(() => once('boot', 30000, () => tenant.unscoped(async () => { await expireBookings(); await autoResumeSale(); await anonymize(); })), 3000);
   return () => timers.forEach(clearInterval);
 }
 

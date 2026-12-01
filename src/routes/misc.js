@@ -109,11 +109,12 @@ r.get('/reminders', async (req, res) => {
 
 r.get('/reminders/done', async (_req, res) => {
   const rows = await ReminderDone.find().sort({ at: -1 }).limit(5000).lean();
-  res.json({ keys: rows.map((x) => x._id), items: rows.map((x) => ({ key: x._id, at: x.at, by: x.by })) });
+  const key = (id) => id.slice(id.indexOf('|') + 1); // _id = <shopId>|<key>
+  res.json({ keys: rows.map((x) => key(x._id)), items: rows.map((x) => ({ key: key(x._id), at: x.at, by: x.by })) });
 });
 r.post('/reminders/done', body(z.object({ keys: z.array(z.string().min(1).max(200)).min(1).max(500) })), async (req, res) => {
   await ReminderDone.bulkWrite(req.body.keys.map((k) => ({
-    updateOne: { filter: { _id: k }, update: { $setOnInsert: { at: new Date(), by: req.account.name } }, upsert: true },
+    updateOne: { filter: { _id: `${req.account.shopId}|${k}` }, update: { $setOnInsert: { at: new Date(), by: req.account.name, shopId: req.account.shopId } }, upsert: true },
   })));
   res.status(204).end();
 });

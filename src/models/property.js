@@ -34,7 +34,7 @@ const Room = model('Room', (() => {
     posY: Number,
     searchText: String,
   });
-  s.index({ number: 1 }, { unique: true });
+  s.index({ shopId: 1, number: 1 }, { unique: true });
   s.index({ status: 1 });
   s.pre('save', function () { this.searchText = `phong ${this.number} ${this.number}`; });
   return s;

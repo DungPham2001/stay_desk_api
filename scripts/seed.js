@@ -7,9 +7,10 @@
  * khách hàng, khuyến mãi... và trạng thái "ngay lúc này" trên sơ đồ phòng (có khách, quá giờ, chờ dọn,
  * đang dọn, đặt sắp đến, bảo trì, ngừng bán).
  *
- *   npm run seed                (chỉ ghi vào DB chưa có tài khoản / phòng)
- *   npm run seed -- --reset     (xóa sạch dữ liệu trước, giữ danh mục ngân hàng)
- * Đăng nhập: SEED_EMAIL / SEED_PASSWORD (mặc định bên dưới). Chỉ dùng cho DB thử / DB duyệt.
+ * Nhiều cơ sở dùng chung DB: script chỉ tạo / dựng lại MỘT nhà nghỉ mẫu (của SEED_EMAIL), không đụng cơ sở khác.
+ *   npm run seed                (tạo nhà nghỉ mẫu nếu chưa có)
+ *   npm run seed -- --reset     (xóa nhà nghỉ mẫu cũ rồi dựng lại theo giờ hiện tại)
+ * Đăng nhập: SEED_EMAIL / SEED_PASSWORD (mặc định bên dưới).
  */
 const { randomUUID: uuid } = require('crypto');
 const { DateTime } = require('luxon');
@@ -20,6 +21,8 @@ const B = require('../src/services/billing');
 const { DEFAULT_RULES } = require('../src/services/settings');
 const { fold } = require('../src/utils/helpers');
 const banks = require('./banks.json');
+const tenant = require('../src/services/tenant');
+const { purgeShop } = require('../src/services/shops');
 
 const EMAIL = (process.env.SEED_EMAIL || 'quanly@nhanghihoamai.example').toLowerCase();
 const PASSWORD = process.env.SEED_PASSWORD || 'Quanly2026';
@@ -83,13 +86,15 @@ async function main() {
   const conn = await db.connect();
   console.log(`→ Database: ${conn.name} @ ${conn.host}`);
   const reset = process.argv.includes('--reset');
-  if (reset) {
-    for (const c of await conn.db.collections()) if (c.collectionName !== 'bankcatalog') await c.deleteMany({});
-    console.log('• Đã xóa dữ liệu cũ (giữ danh mục ngân hàng)');
-  } else if (await M.Account.exists({}) || await M.Room.exists({})) {
-    console.log('DB đã có dữ liệu: dùng `npm run seed -- --reset` để dựng lại từ đầu');
+  const old = await M.Account.findOne({ email: { $in: [EMAIL, 'letan@nhanghihoamai.example'] } }).lean();
+  if (old && !reset) {
+    console.log('Nhà nghỉ mẫu đã có: dùng `npm run seed -- --reset` để dựng lại');
     await db.mongoose.disconnect();
     return;
+  }
+  if (old) {
+    await purgeShop(old.shopId);
+    console.log('• Đã xóa nhà nghỉ mẫu cũ (các cơ sở khác giữ nguyên)');
   }
   if (!(await M.BankCatalog.exists({}))) await M.BankCatalog.insertMany(banks.map((b) => ({ _id: b.code, bin: b.bin, name: b.name, shortName: b.code })));
 
@@ -108,16 +113,17 @@ async function main() {
   /* ----- Tài khoản, cơ sở, quy tắc ----- */
   const adminId = uuid();
   const admin2Id = uuid();
+  const SHOP = adminId; // shopId = id tài khoản chủ
   out.accounts.push(
-    { _id: adminId, email: EMAIL, name: ADMIN, phone: '0903555018', language: 'vi', status: 'active', mustChangePassword: false, passwordHash: await T.hashPassword(PASSWORD), passwordChangedAt: startD, ...ts(addMin(startD, -1440)) },
-    { _id: admin2Id, email: 'letan@nhanghihoamai.example', name: ADMIN2, phone: '0912777031', language: 'vi', status: 'active', mustChangePassword: false, passwordHash: await T.hashPassword('Letan2026'), passwordChangedAt: startD, ...ts(addMin(startD, -1000)) },
+    { _id: adminId, shopId: SHOP, email: EMAIL, name: ADMIN, phone: '0903555018', language: 'vi', status: 'active', mustChangePassword: false, passwordHash: await T.hashPassword(PASSWORD), passwordChangedAt: startD, ...ts(addMin(startD, -1440)) },
+    { _id: admin2Id, shopId: SHOP, email: 'letan@nhanghihoamai.example', name: ADMIN2, phone: '0912777031', language: 'vi', status: 'active', mustChangePassword: false, passwordHash: await T.hashPassword('Letan2026'), passwordChangedAt: startD, ...ts(addMin(startD, -1000)) },
   );
   await M.Setting.bulkWrite([
     ['shop', { name: 'Nhà nghỉ Hoa Mai', desc: 'Nhà nghỉ 16 phòng gần bến xe Miền Tây, mở cửa 24/7, có chỗ đậu xe máy.', phone: '0283 875 6699', address: '128 Kinh Dương Vương, P. An Lạc, Q. Bình Tân, TP.HCM', rep: ADMIN, bizReg: '41O8012345' }],
     ['rules', RULES],
     ['policy', { text: '• Đặt cọc giữ phòng 100.000đ, giữ phòng tối đa 60 phút sau giờ hẹn.\n• Hủy trước giờ hẹn 2 tiếng được hoàn cọc; không đến thì cơ sở giữ cọc.\n• Trả phòng muộn tính phụ thu theo giờ.\n• Mất hoặc hư hỏng đồ đạc bồi thường theo bảng giá niêm yết.\n• Không hút thuốc trong phòng; khách đến thăm vui lòng gửi giấy tờ tại quầy.' }],
     ['bankInfo', { bank: 'MB', bin: '970422', bankName: 'MB Bank', account: '0903555018', holder: 'TRAN VAN MINH' }],
-  ].map(([k, v]) => ({ updateOne: { filter: { _id: k }, update: { $set: { value: v } }, upsert: true } })));
+  ].map(([k, v]) => ({ updateOne: { filter: { _id: `${SHOP}|${k}` }, update: { $set: { value: v } }, upsert: true } })));
 
   /* ----- Tầng, loại phòng, phòng, bảng giá ----- */
   const floorIds = {};
@@ -657,7 +663,12 @@ async function main() {
   }
 
   /* ----- Ghi vào DB ----- */
-  const write = async (Model, docs) => { if (docs.length) await Model.insertMany(docs, { ordered: false }); return docs.length; };
+  const write = async (Model, docs) => {
+    if (!docs.length) return 0;
+    if (Model.schema.path('shopId')) for (const d of docs) d.shopId = SHOP; // dữ liệu thuộc nhà nghỉ mẫu
+    await Model.insertMany(docs, { ordered: false });
+    return docs.length;
+  };
   const counts = {
     accounts: await write(M.Account, out.accounts), floors: await write(M.Floor, out.floors), roomTypes: await write(M.RoomType, out.types),
     rooms: await write(M.Room, out.rooms), rateCards: await write(M.RateCard, out.cards), rateAdjusts: await write(M.RateAdjust, out.adjusts),
@@ -674,8 +685,8 @@ async function main() {
     waitList: await write(M.WaitEntry, out.wait),
   };
   await M.Counter.bulkWrite([
-    { updateOne: { filter: { _id: 'stay' }, update: { $set: { seq: stays.length } }, upsert: true } },
-    { updateOne: { filter: { _id: 'booking' }, update: { $set: { seq: bSeq } }, upsert: true } },
+    { updateOne: { filter: { _id: `${SHOP}|stay` }, update: { $set: { seq: stays.length } }, upsert: true } },
+    { updateOne: { filter: { _id: `${SHOP}|booking` }, update: { $set: { seq: bSeq } }, upsert: true } },
   ]);
 
   const revenue = out.payments.reduce((a, x) => a + ({ pay: 1, depositUsed: 1, forfeit: 1, refund: -1 }[x.kind] || 0) * x.amount, 0);

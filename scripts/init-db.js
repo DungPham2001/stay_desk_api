@@ -15,7 +15,6 @@ const crypto = require('crypto');
 const db = require('../src/config/db');
 const models = require('../src/models');
 const T = require('../src/services/tokens');
-const { DEFAULT_RULES } = require('../src/services/settings');
 const banks = require('./banks.json');
 
 const arg = (name, def) => {
@@ -47,23 +46,19 @@ function randomPassword() {
   })));
   console.log(`✓ ${banks.length} ngân hàng trong danh mục`);
 
-  const defaults = { rules: DEFAULT_RULES, shop: { name: '', desc: '', phone: '', address: '', rep: '', bizReg: '' }, policy: { text: '' } };
-  for (const [k, v] of Object.entries(defaults)) {
-    await models.Setting.updateOne({ _id: k }, { $setOnInsert: { value: v } }, { upsert: true });
-  }
-  console.log('✓ Cấu hình mặc định');
-
   const adminEmail = arg('admin', null);
-  if (await models.Account.exists({})) {
-    console.log('• Đã có quản trị viên');
-  } else if (!adminEmail) {
-    console.log('• Chưa có quản trị viên: đăng ký admin đầu tiên trong app (POST /v1/auth/register)');
+  if (!adminEmail) {
+    console.log('• Mỗi nhà nghỉ tự đăng ký trong app (POST /v1/auth/register)');
+  } else if (await models.Account.exists({ email: adminEmail.toLowerCase() })) {
+    console.log('• Email này đã có tài khoản');
   } else {
     const email = adminEmail.toLowerCase();
     const password = randomPassword();
+    const id = require('crypto').randomUUID();
     await models.Account.create({
-      email, name: arg('name', 'Quản trị viên'), passwordHash: await T.hashPassword(password), mustChangePassword: true,
+      _id: id, shopId: id, email, name: arg('name', 'Quản trị viên'), passwordHash: await T.hashPassword(password), mustChangePassword: true,
     });
+    await require('../src/services/tenant').run(id, () => require('../src/services/settings').initShop({}));
     console.log('\n================ TÀI KHOẢN QUẢN TRỊ MẶC ĐỊNH ================');
     console.log(`  Email     : ${email}`);
     console.log(`  Mật khẩu  : ${password}`);

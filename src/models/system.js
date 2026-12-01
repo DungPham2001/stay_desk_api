@@ -73,7 +73,7 @@ const ChecklistItem = model('ChecklistItem', makeSchema({
 
 const ChecklistRun = model('ChecklistRun', (() => {
   const s = makeSchema({ date: { type: String, required: true }, doneItemIds: { type: [String], default: [] }, by: String });
-  s.index({ date: 1 }, { unique: true });
+  s.index({ shopId: 1, date: 1 }, { unique: true });
   return s;
 })(), 'checklistruns');
 

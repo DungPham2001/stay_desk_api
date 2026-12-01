@@ -10,7 +10,7 @@ const Customer = model('Customer', (() => {
     pref: { type: String, default: '' },
     searchText: String,
   });
-  s.index({ phone: 1 }, { unique: true });
+  s.index({ shopId: 1, phone: 1 }, { unique: true });
   return s;
 })());
 
@@ -26,7 +26,7 @@ const Promotion = model('Promotion', (() => {
     used: { type: Number, default: 0 },
     note: { type: String, default: '' },
   });
-  s.index({ code: 1 }, { unique: true });
+  s.index({ shopId: 1, code: 1 }, { unique: true });
   return s;
 })());
 

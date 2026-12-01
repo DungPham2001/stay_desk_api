@@ -2,7 +2,10 @@
 const crypto = require('crypto');
 const { Router } = require('express');
 const config = require('../config');
-const { Account, Session, PasswordReset, LoginAttempt, Setting } = require('../models');
+const { randomUUID } = require('crypto');
+const { Account, Session, PasswordReset, LoginAttempt } = require('../models');
+const tenant = require('../services/tenant');
+const settings = require('../services/settings');
 const { E } = require('../utils/errors');
 const { body, z, str } = require('../middlewares/validate');
 const { requireAuth } = require('../middlewares/auth');
@@ -159,52 +162,48 @@ r.post('/auth/reset', body(z.object({
   await account.save();
   await T.revokeAllSessions(account._id);
   await Promise.all([T.clearFails(ipKey), T.clearFails(`login:${account.email}`), account.phone ? T.clearFails(`login:${account.phone}`) : null]);
-  await audit({ account: { _id: account._id, name: account.name } }, 'resetPassword', 'account', account._id, 'self-service (email)');
+  await tenant.run(account.shopId, () => audit({ account: { _id: account._id, name: account.name } }, 'resetPassword', 'account', account._id, 'self-service (email)'));
   await mail.sendPasswordChanged(account, { via: 'reset', lang: lang(req) });
   res.status(204).end();
 });
 
-/* ---------------------- Quản trị viên đầu tiên (mục 8.1) ----------------------
- * Không có tài khoản mặc định trong mã. Admin đầu tiên tự đăng ký khi DB CHƯA có admin nào
- * (giống các app khác). Sau đó 403 registration_closed; admin mới do admin hiện tại thêm (POST /admins).
- * REGISTRATION_OPEN=true mở lại (chỉ cho môi trường duyệt Google Play).
+/* ------------------------- Đăng ký = tạo nhà nghỉ mới -------------------------
+ * Ai cũng đăng ký được. Mỗi đăng ký tạo một cơ sở riêng (shopId = id tài khoản) với cấu hình mặc định;
+ * dữ liệu các cơ sở tách biệt hoàn toàn. Quản trị viên khác của cùng cơ sở do chủ thêm qua POST /admins.
  */
 const registerSchema = z.object({
   name: str(100).min(1),
   email: z.string().trim().toLowerCase().refine(isEmail, 'Email không hợp lệ'),
   password: z.string().max(200),
   phone: str(20).optional(),
+  shopName: str(200).optional(),
+  shopPhone: str(30).optional(),
+  address: str(500).optional(),
   deviceName: str(100).optional(),
 });
 
 async function register(req, res) {
-  if (!isStrongPassword(req.body.password)) throw E('weak_password');
-  let locked = false;
-  if (!config.registrationOpen) {
-    if (await Account.estimatedDocumentCount() > 0) throw E('registration_closed');
-    try {
-      await Setting.create({ _id: 'bootstrap', value: { at: new Date() } }); // một người thắng khi 2 máy cùng đăng ký
-      locked = true;
-    } catch (e) {
-      if (e.code === 11000) throw E('registration_closed');
-      throw e;
-    }
-  } else if (await Account.exists({ email: req.body.email })) {
-    throw E('duplicate', { field: 'email' });
-  }
+  const b = req.body;
+  if (!isStrongPassword(b.password)) throw E('weak_password');
+  const phone = normalizePhone(b.phone) || null;
+  if (await Account.exists({ email: b.email })) throw E('duplicate', { field: 'email' });
+  if (phone && await Account.exists({ phone })) throw E('duplicate', { field: 'phone' });
+  const id = randomUUID();
+  let account;
   try {
-    const account = await Account.create({
-      name: req.body.name, email: req.body.email, phone: normalizePhone(req.body.phone) || null, language: lang(req) || 'vi',
-      passwordHash: await T.hashPassword(req.body.password), mustChangePassword: false,
+    account = await Account.create({
+      _id: id, shopId: id, name: b.name, email: b.email, phone, language: lang(req) || 'vi',
+      passwordHash: await T.hashPassword(b.password), mustChangePassword: false,
     });
-    res.status(201).json(await T.createSession(account.toObject(), { deviceName: req.body.deviceName, ...reqMeta(req) }));
   } catch (e) {
-    if (locked) await Setting.deleteOne({ _id: 'bootstrap' });
+    if (e.code === 11000) throw E('duplicate', { field: Object.keys(e.keyPattern || {})[0] || 'email' });
     throw e;
   }
+  await tenant.run(id, () => settings.initShop({ name: b.shopName || '', phone: b.shopPhone || '', address: b.address || '', rep: b.name }));
+  res.status(201).json(await T.createSession(account.toObject(), { deviceName: b.deviceName, ...reqMeta(req) }));
 }
 
-r.get('/setup', async (_req, res) => res.json({ needed: !(await Account.exists({})), registrationOpen: config.registrationOpen }));
+r.get('/setup', (_req, res) => res.json({ needed: true, registrationOpen: true }));
 r.post('/auth/register', body(registerSchema), register);
 r.post('/setup', body(registerSchema), register); // tên cũ, giữ tương thích
 

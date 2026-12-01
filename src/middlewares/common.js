@@ -43,7 +43,7 @@ function errorHandler(err, req, res, _next) {
     if (e?.type === 'entity.parse.failed') e = E('validation_failed', { fields: { _: 'JSON không hợp lệ' } });
     else if (e?.type === 'entity.too.large') e = E('validation_failed', { fields: { _: 'Dữ liệu quá lớn' } });
     else if (e?.code === 11000) {
-      const field = Object.keys(e.keyPattern || e.keyValue || {})[0];
+      const field = Object.keys(e.keyPattern || e.keyValue || {}).filter((k) => k !== 'shopId')[0];
       e = field === 'roomId' ? E('room_already_occupied') : E('duplicate', { field });
     } else if (e?.name === 'ValidationError') {
       const fields = Object.fromEntries(Object.entries(e.errors || {}).map(([k, v]) => [k, v.message]));

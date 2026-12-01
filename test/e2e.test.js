@@ -32,7 +32,7 @@ test.before(async () => {
   await db.mongoose.connection.dropDatabase();
   for (const m of Object.values(models)) if (m?.syncIndexes) await m.syncIndexes();
   await models.BankCatalog.create({ _id: 'MB', bin: '970422', name: 'MB Bank' });
-  await models.Account.create({ email: 'admin@test.vn', name: 'Admin', phone: '0901234567', passwordHash: await T.hashPassword('Default123'), mustChangePassword: true });
+  await models.Account.create({ _id: 'shop-a-owner', shopId: 'shop-a-owner', email: 'admin@test.vn', name: 'Admin', phone: '0901234567', passwordHash: await T.hashPassword('Default123'), mustChangePassword: true });
   server = createApp().listen(0);
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -324,7 +324,6 @@ test('auth + toàn bộ luồng lượt ở', async () => {
   // Quản trị viên: không thu hồi chính mình / người cuối
   const me = (await call('GET', '/me')).body;
   assert.equal((await call('POST', `/admins/${me.id}/revoke`)).body.code, 'forbidden');
-  assert.equal((await call('DELETE', '/me', { password: 'NewPass123' })).body.code, 'last_admin');
   r = await call('POST', '/admins', { name: 'Lễ tân', email: 'le.tan@test.vn', password: 'Letan1234' });
   assert.equal(r.status, 201);
   assert.equal(r.body.mustChangePassword, true);
@@ -472,10 +471,85 @@ test('các endpoint phụ', async () => {
   assert.ok(r.body.stays.length >= 1);
 });
 
-test('đăng ký admin đầu tiên chỉ khi chưa có admin + trang công khai', async () => {
+test('nhiều nhà nghỉ: ai cũng đăng ký được, dữ liệu tách biệt', async () => {
   token = null;
-  let r = await call('POST', '/auth/register', { name: 'X', email: 'x@test.vn', password: 'Abcdef123' });
-  assert.equal(r.body.code, 'registration_closed');
+  let r = await call('POST', '/auth/login', { identifier: 'admin@test.vn', password: 'Reset12345' });
+  const tokA = r.body.accessToken;
+  token = tokA;
+  const roomsA = (await call('GET', '/rooms')).body.items;
+  const stayA = (await call('GET', '/stays?limit=1')).body.items[0];
+  assert.ok(roomsA.length > 0 && stayA);
+
+  // Đăng ký nhà nghỉ B
+  token = null;
+  r = await call('POST', '/auth/register', { name: 'Chủ B', email: 'chub@test.vn', password: 'ChuB12345', shopName: 'Nhà nghỉ B', address: 'Đà Lạt' });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.account.shopId, r.body.account.id);
+  assert.equal(r.body.account.isOwner, true);
+  assert.equal((await call('POST', '/auth/register', { name: 'Trùng', email: 'chub@test.vn', password: 'ChuB12345' })).body.code, 'duplicate');
+  const tokB = r.body.accessToken;
+  token = tokB;
+  const shopIdB = r.body.account.shopId;
+
+  // B không thấy gì của A
+  assert.equal((await call('GET', '/shop')).body.name, 'Nhà nghỉ B');
+  assert.equal((await call('GET', '/rooms')).body.items.length, 0);
+  assert.equal((await call('GET', '/floor-map')).body.rooms.length, 0);
+  assert.equal((await call('GET', '/stays')).body.items.length, 0);
+  assert.equal((await call('GET', '/customers')).body.items.length, 0);
+  assert.equal((await call('GET', '/dashboard')).body.revenue.total, 0);
+  assert.equal((await call('GET', '/bank-info')).status, 404);
+  assert.equal((await call('GET', `/stays/${stayA.id}`)).status, 404);
+  assert.equal((await call('GET', `/rooms/${roomsA[0].id}`)).status, 404);
+  assert.equal((await call('PATCH', `/rooms/${roomsA[0].id}`, { note: 'hack' })).status, 404);
+  assert.equal((await call('POST', '/stays', { roomId: roomsA[0].id, kind: 'hour' })).status, 404);
+  assert.equal((await call('POST', `/stays/${stayA.id}/checkout`, { method: 'cash' })).status, 404);
+  assert.equal((await call('GET', '/search?q=tuan')).body.items.length, 0);
+  assert.equal((await call('GET', '/admins')).body.items.length, 1);
+  assert.equal((await call('GET', '/shifts/current')).status, 204); // ca của A không thuộc B
+
+  // B dựng phòng riêng: số phòng 101 trùng A vẫn được, mã lượt đánh lại từ S0001, ca riêng
+  const tB = (await call('POST', '/room-types', { name: 'Đôi' })).body;
+  assert.equal((await call('POST', '/rooms/bulk', { floors: 1, perFloor: 2, typeId: tB.id })).body.created, 2);
+  await call('PUT', `/rate-cards/${tB.id}`, { first: 90000, next: 20000 });
+  const roomsB = (await call('GET', '/rooms')).body.items;
+  assert.deepEqual(roomsB.map((x) => x.number), ['101', '102']);
+  const sB = await call('POST', '/stays', { roomId: roomsB[0].id, kind: 'hour', phone: '0912345678' });
+  assert.equal(sB.status, 201, JSON.stringify(sB.body));
+  assert.equal(sB.body.code, 'S0001');
+  assert.equal((await call('POST', '/shifts/open', { startingCash: 100000 })).status, 201);
+  const promoB = await call('POST', '/promotions', { code: 'HOAMAI10', kind: 'amt', value: 5000 });
+  assert.equal(promoB.status, 201); // cùng mã với A vẫn được
+
+  // A vẫn nguyên vẹn, không thấy dữ liệu B
+  token = tokA;
+  assert.equal((await call('GET', '/rooms')).body.items.length, roomsA.length);
+  assert.equal((await call('GET', `/stays/${sB.body.id}`)).status, 404);
+  assert.ok(!(await call('GET', '/admins')).body.items.some((x) => x.email === 'chub@test.vn'));
+  assert.equal((await call('GET', '/customers/by-phone/0912345678')).body.shopId, 'shop-a-owner'); // cùng SĐT: A chỉ thấy hồ sơ khách của A
+
+  // Admin B thêm người vào nhà nghỉ B
+  token = tokB;
+  r = await call('POST', '/admins', { name: 'Lễ tân B', email: 'letanb@test.vn', password: 'LetanB123' });
+  assert.equal(r.body.shopId, shopIdB);
+  // Chủ B xóa tài khoản khi còn lễ tân → chỉ xóa tài khoản; lễ tân xóa nốt → xóa cả nhà nghỉ B
+  assert.equal((await call('DELETE', '/me', { password: 'ChuB12345' })).status, 204);
+  assert.equal(await models.Room.countDocuments({ shopId: shopIdB }), 2);
+  token = (await call('POST', '/auth/login', { identifier: 'letanb@test.vn', password: 'LetanB123' })).body.accessToken;
+  await call('POST', '/auth/change-password', { oldPassword: 'LetanB123', newPassword: 'LetanB999' });
+  assert.equal((await call('DELETE', '/me', { password: 'LetanB999' })).status, 204);
+  assert.equal(await models.Room.countDocuments({ shopId: shopIdB }), 0);
+  assert.equal(await models.Stay.countDocuments({ shopId: shopIdB }), 0);
+  assert.equal(await models.Setting.countDocuments({ _id: { $regex: `^${shopIdB}\\|` } }), 0);
+  assert.equal(await models.Account.countDocuments({ shopId: shopIdB }), 0);
+  // A không bị ảnh hưởng
+  token = tokA;
+  assert.equal((await call('GET', '/rooms')).body.items.length, roomsA.length);
+});
+
+test('trang công khai + cron', async () => {
+  token = null;
+  let r;
   const page = await fetch(`${base}/privacy?lang=en`);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /StayDesk privacy policy/);

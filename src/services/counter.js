@@ -1,8 +1,9 @@
 'use strict';
 const { Counter } = require('../models');
+const tenant = require('./tenant');
 
 async function nextSeq(name, session) {
-  const doc = await Counter.findOneAndUpdate({ _id: name }, { $inc: { seq: 1 } }, { upsert: true, new: true, session });
+  const doc = await Counter.findOneAndUpdate({ _id: `${tenant.require()}|${name}` }, { $inc: { seq: 1 } }, { upsert: true, new: true, session });
   return doc.seq;
 }
 

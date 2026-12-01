@@ -81,7 +81,7 @@ const Stay = model('Stay', (() => {
   });
   // Ràng buộc DB: mỗi phòng tối đa MỘT lượt đang ở (chống 2 máy cùng nhận phòng)
   s.index({ roomId: 1 }, { unique: true, partialFilterExpression: { status: 'in' }, name: 'one_active_stay_per_room' });
-  s.index({ code: 1 }, { unique: true });
+  s.index({ shopId: 1, code: 1 }, { unique: true });
   s.index({ status: 1, checkIn: -1 });
   s.index({ checkOut: -1 });
   s.index({ phone: 1 });

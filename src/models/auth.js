@@ -6,6 +6,7 @@ const Account = model('Account', (() => {
     email: { type: String, required: true, lowercase: true, trim: true },
     phone: { type: String, default: null },
     name: { type: String, required: true, trim: true },
+    shopId: { type: String, required: true, index: true }, // = id tài khoản đầu tiên của cơ sở
     passwordHash: { type: String, required: true },
     language: { type: String, enum: ['vi', 'en'], default: 'vi' },
     status: { type: String, enum: ['active', 'revoked'], default: 'active' },

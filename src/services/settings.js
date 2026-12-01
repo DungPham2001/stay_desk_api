@@ -1,5 +1,6 @@
 'use strict';
 const { Setting } = require('../models');
+const tenant = require('./tenant');
 const config = require('../config');
 
 const DEFAULT_RULES = {
@@ -36,32 +37,45 @@ const DEFAULTS = {
 
 const cache = new Map();
 const TTL = 30 * 1000;
-let tz = config.defaultTz;
-/** Múi giờ hiện hành của cơ sở (đồng bộ, dùng khi serialize JSON) */
-const currentTz = () => tz;
+/** Múi giờ của cơ sở trong request hiện tại (đồng bộ, dùng khi serialize JSON) */
+const currentTz = () => tenant.tz() || config.defaultTz;
+/** _id của cấu hình = `<shopId>|<key>` (mỗi cơ sở một bộ) */
+const docId = (key) => `${tenant.require()}|${key}`;
 
 async function get(key) {
-  const c = cache.get(key);
-  if (c && c.exp > Date.now()) return c.value;
-  const doc = await Setting.findById(key).lean();
+  const id = docId(key);
+  const c = cache.get(id);
+  if (c && c.exp > Date.now()) {
+    if (key === 'rules') tenant.setTz(c.value.timezone);
+    return c.value;
+  }
+  const doc = await Setting.findById(id).lean();
   let value = doc ? doc.value : DEFAULTS[key];
-  if (key === 'rules') { value = { ...DEFAULT_RULES, ...(value || {}) }; tz = value.timezone || config.defaultTz; }
-  cache.set(key, { value, exp: Date.now() + TTL, updatedAt: doc?.updatedAt });
+  if (key === 'rules') { value = { ...DEFAULT_RULES, ...(value || {}) }; tenant.setTz(value.timezone || config.defaultTz); }
+  cache.set(id, { value, exp: Date.now() + TTL, updatedAt: doc?.updatedAt });
   return value;
 }
 
 async function getDoc(key) {
   const value = await get(key);
-  const c = cache.get(key);
+  const c = cache.get(docId(key));
   return { value, updatedAt: c?.updatedAt || null };
 }
 
 async function set(key, value) {
-  const doc = await Setting.findByIdAndUpdate(key, { $set: { value } }, { upsert: true, new: true }).lean();
-  cache.delete(key);
+  const id = docId(key);
+  const doc = await Setting.findByIdAndUpdate(id, { $set: { value } }, { upsert: true, new: true }).lean();
+  cache.delete(id);
   return doc.value;
 }
 
 const getRules = () => get('rules');
 
-module.exports = { get, getDoc, set, getRules, currentTz, DEFAULT_RULES };
+/** Khởi tạo cơ sở mới (gọi trong tenant.run của cơ sở đó) */
+async function initShop({ name = '', phone = '', address = '', rep = '' } = {}) {
+  await set('shop', { name, desc: '', phone, address, rep, bizReg: '' });
+  await set('rules', { ...DEFAULT_RULES });
+  await set('policy', { text: '' });
+}
+
+module.exports = { get, getDoc, set, getRules, initShop, currentTz, DEFAULT_RULES, DEFAULTS };

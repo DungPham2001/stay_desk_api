@@ -10,6 +10,7 @@ const settings = require('../services/settings');
 const B = require('../services/billing');
 const F = require('../services/finance');
 const { withLock } = require('../services/lock');
+const tenant = require('../services/tenant');
 const { audit, actor } = require('../services/audit');
 
 const r = Router();
@@ -32,7 +33,7 @@ r.get('/shifts/current', async (_req, res) => {
 });
 
 r.post('/shifts/open', idempotent, body(z.object({ startingCash: money, note: str(300).optional() })), async (req, res) => {
-  const s = await withLock(['shift'], async () => {
+  const s = await withLock([`shift:${tenant.current()}`], async () => {
     if (await Shift.exists({ isOpen: true })) throw E('shift_already_open');
     try {
       return await Shift.create({ openedAt: new Date(), startingCash: req.body.startingCash, note: req.body.note || '', isOpen: true, ...actor(req) });
@@ -47,7 +48,7 @@ r.post('/shifts/open', idempotent, body(z.object({ startingCash: money, note: st
 
 r.post('/shifts/close', idempotent, body(z.object({ countedCash: money, note: str(300).optional(), force: z.boolean().optional() })), async (req, res) => {
   const [rules, adjusts] = await Promise.all([settings.getRules(), B.getAdjusts()]);
-  const out = await withLock(['shift'], async () => {
+  const out = await withLock([`shift:${tenant.current()}`], async () => {
     const s = await Shift.findOne({ isOpen: true }).lean();
     if (!s) throw E('no_open_shift');
     if (rules.blockCloseOnUnpaid) {

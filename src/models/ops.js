@@ -18,7 +18,7 @@ const Shift = model('Shift', (() => {
     closedBy: String, closedById: String,
   });
   // Tối đa 1 ca đang mở
-  s.index({ isOpen: 1 }, { unique: true, partialFilterExpression: { isOpen: true }, name: 'one_open_shift' });
+  s.index({ shopId: 1, isOpen: 1 }, { unique: true, partialFilterExpression: { isOpen: true }, name: 'one_open_shift_per_shop' });
   s.index({ openedAt: -1 });
   return s;
 })());

@@ -13,8 +13,13 @@ function makeSchema(def, opts = {}) {
 
 const sub = (def, opts = {}) => new Schema(def, { _id: false, minimize: false, ...opts });
 
+/** Collection dùng chung mọi cơ sở (không gắn plugin tenant) */
+const SHARED = new Set(['Account', 'Session', 'LoginAttempt', 'PasswordReset', 'RateHit', 'Setting', 'Counter', 'BankCatalog', 'Idempotency', 'Lock']);
+
 function model(name, schema, collection) {
-  return mongoose.models[name] || mongoose.model(name, schema, collection);
+  if (mongoose.models[name]) return mongoose.models[name];
+  if (!SHARED.has(name)) schema.plugin(require('./tenantPlugin'));
+  return mongoose.model(name, schema, collection);
 }
 
-module.exports = { makeSchema, sub, model, Schema, randomUUID };
+module.exports = { makeSchema, sub, model, Schema, randomUUID, SHARED };

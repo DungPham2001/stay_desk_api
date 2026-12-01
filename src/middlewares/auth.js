@@ -3,6 +3,8 @@ const jwt = require('jsonwebtoken');
 const config = require('../config');
 const { Account, Session } = require('../models');
 const { E } = require('../utils/errors');
+const tenant = require('../services/tenant');
+const settings = require('../services/settings');
 
 /** Những đường dẫn được gọi khi tài khoản còn mustChangePassword */
 const MUST_CHANGE_ALLOW = new Set(['/auth/change-password', '/auth/logout', '/me']);
@@ -22,7 +24,8 @@ async function requireAuth(req, _res, next) {
     Account.findById(payload.sub).lean(),
     Session.findById(payload.sid).lean(),
   ]);
-  if (!account || account.status !== 'active' || !session || session.revokedAt || session.accountId !== account._id) {
+  // Không có shopId (dữ liệu cũ chưa chuyển) → từ chối, tuyệt đối không chạy không phạm vi
+  if (!account || !account.shopId || account.status !== 'active' || !session || session.revokedAt || session.accountId !== account._id) {
     return next(E('session_revoked'));
   }
   // Đổi / đặt lại mật khẩu thu hồi Session tương ứng → token của phiên đó bị chặn ở bước trên.
@@ -36,7 +39,11 @@ async function requireAuth(req, _res, next) {
   if (!session.lastSeenAt || Date.now() - session.lastSeenAt.getTime() > 60000) {
     Session.updateOne({ _id: session._id }, { lastSeenAt: new Date() }).catch(() => {});
   }
-  return next();
+  // Mọi thứ phía sau chạy trong phạm vi cơ sở của tài khoản (không bao giờ lấy shopId từ client)
+  return tenant.run(account.shopId, async () => {
+    try { await settings.getRules(); } catch { /* múi giờ mặc định */ }
+    next();
+  });
 }
 
 module.exports = { requireAuth };
