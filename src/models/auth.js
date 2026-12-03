@@ -4,6 +4,8 @@ const { makeSchema, model } = require('./base');
 const Account = model('Account', (() => {
   const s = makeSchema({
     email: { type: String, required: true, lowercase: true, trim: true },
+    /** Email nhận thư (mã quên mật khẩu, báo đổi mật khẩu) nếu khác email đăng nhập. Chỉ đặt từ phía máy chủ. */
+    notifyEmail: { type: String, lowercase: true, trim: true },
     phone: { type: String, default: null },
     name: { type: String, required: true, trim: true },
     shopId: { type: String, required: true, index: true }, // = id tài khoản đầu tiên của cơ sở

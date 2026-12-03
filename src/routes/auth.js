@@ -127,7 +127,7 @@ r.post('/auth/forgot', body(z.object({ identifier: str(200).optional(), email: s
       await PasswordReset.create({
         accountId: account._id, codeHash: T.sha256(code), expiresAt: new Date(Date.now() + config.resetCodeSec * 1000), ip: req.ip,
       });
-      const sent = await mail.sendResetCode(account.email, code, lang(req) || account.language, account.name);
+      const sent = await mail.sendResetCode(account.notifyEmail || account.email, code, lang(req) || account.language, account.name);
       if (!sent && !mail.enabled() && !config.isProd) out.devToken = mail.pretty(code);
     }
   }

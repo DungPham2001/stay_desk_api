@@ -137,7 +137,7 @@ async function send(kind, to, msg) {
 const sendResetCode = (to, code, lang, name) => send('reset_code', to, resetEmail(pickLang(lang), code, Math.round(config.resetCodeSec / 60), name));
 
 /** via: 'reset' | 'change' | 'admin'. Gửi lỗi không làm hỏng việc đổi mật khẩu. */
-const sendPasswordChanged = (account, { via, deviceName, lang, tz }) => send('password_changed', account.email, changedEmail(pickLang(lang || account.language), {
+const sendPasswordChanged = (account, { via, deviceName, lang, tz }) => send('password_changed', account.notifyEmail || account.email, changedEmail(pickLang(lang || account.language), {
   name: account.name, email: account.email, at: new Date(), via, deviceName, tz: tz || config.defaultTz,
 }));
 
